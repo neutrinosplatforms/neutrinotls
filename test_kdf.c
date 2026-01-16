@@ -1,0 +1,197 @@
+/*
+ * Test HKDF and X25519 against known test vectors
+ */
+
+#include <stdio.h>
+#include <string.h>
+#include "tls13.h"
+
+void print_hex(const char *label, const uint8_t *data, size_t len) {
+    printf("%s: ", label);
+    for (size_t i = 0; i < len; i++) printf("%02x", data[i]);
+    printf("\n");
+}
+
+/* RFC 5869 Test Case 1 */
+int test_hkdf_rfc5869(void) {
+    printf("\n=== HKDF Test (RFC 5869 Test Case 1) ===\n");
+
+    /* IKM = 0x0b repeated 22 times */
+    uint8_t ikm[22];
+    memset(ikm, 0x0b, 22);
+
+    /* Salt = 0x00 to 0x0c (13 bytes) */
+    uint8_t salt[13] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06,
+                        0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c};
+
+    /* Info = 0xf0 to 0xf9 (10 bytes) */
+    uint8_t info[10] = {0xf0, 0xf1, 0xf2, 0xf3, 0xf4,
+                        0xf5, 0xf6, 0xf7, 0xf8, 0xf9};
+
+    /* Expected PRK */
+    uint8_t expected_prk[32] = {
+        0x07, 0x77, 0x09, 0x36, 0x2c, 0x2e, 0x32, 0xdf,
+        0x0d, 0xdc, 0x3f, 0x0d, 0xc4, 0x7b, 0xba, 0x63,
+        0x90, 0xb6, 0xc7, 0x3b, 0xb5, 0x0f, 0x9c, 0x31,
+        0x22, 0xec, 0x84, 0x4a, 0xd7, 0xc2, 0xb3, 0xe5
+    };
+
+    /* Expected OKM (42 bytes) */
+    uint8_t expected_okm[42] = {
+        0x3c, 0xb2, 0x5f, 0x25, 0xfa, 0xac, 0xd5, 0x7a,
+        0x90, 0x43, 0x4f, 0x64, 0xd0, 0x36, 0x2f, 0x2a,
+        0x2d, 0x2d, 0x0a, 0x90, 0xcf, 0x1a, 0x5a, 0x4c,
+        0x5d, 0xb0, 0x2d, 0x56, 0xec, 0xc4, 0xc5, 0xbf,
+        0x34, 0x00, 0x72, 0x08, 0xd5, 0xb8, 0x87, 0x18,
+        0x58, 0x65
+    };
+
+    /* Test Extract */
+    uint8_t prk[32];
+    hkdf_extract(salt, 13, ikm, 22, prk);
+    print_hex("Got PRK", prk, 32);
+    print_hex("Exp PRK", expected_prk, 32);
+
+    if (memcmp(prk, expected_prk, 32) != 0) {
+        printf("HKDF Extract: FAIL\n");
+        return 1;
+    }
+    printf("HKDF Extract: PASS\n");
+
+    /* Test Expand */
+    uint8_t okm[42];
+    hkdf_expand(prk, info, 10, okm, 42);
+    print_hex("Got OKM", okm, 42);
+    print_hex("Exp OKM", expected_okm, 42);
+
+    if (memcmp(okm, expected_okm, 42) != 0) {
+        printf("HKDF Expand: FAIL\n");
+        return 1;
+    }
+    printf("HKDF Expand: PASS\n");
+
+    return 0;
+}
+
+/* RFC 7748 X25519 test vectors */
+int test_x25519(void) {
+    printf("\n=== X25519 Test (RFC 7748) ===\n");
+
+    /* Test vector from RFC 7748 */
+    uint8_t alice_private[32] = {
+        0x77, 0x07, 0x6d, 0x0a, 0x73, 0x18, 0xa5, 0x7d,
+        0x3c, 0x16, 0xc1, 0x72, 0x51, 0xb2, 0x66, 0x45,
+        0xdf, 0x4c, 0x2f, 0x87, 0xeb, 0xc0, 0x99, 0x2a,
+        0xb1, 0x77, 0xfb, 0xa5, 0x1d, 0xb9, 0x2c, 0x2a
+    };
+    uint8_t bob_public[32] = {
+        0xde, 0x9e, 0xdb, 0x7d, 0x7b, 0x7d, 0xc1, 0xb4,
+        0xd3, 0x5b, 0x61, 0xc2, 0xec, 0xe4, 0x35, 0x37,
+        0x3f, 0x83, 0x43, 0xc8, 0x5b, 0x78, 0x67, 0x4d,
+        0xad, 0xfc, 0x7e, 0x14, 0x6f, 0x88, 0x2b, 0x4f
+    };
+    uint8_t expected_shared[32] = {
+        0x4a, 0x5d, 0x9d, 0x5b, 0xa4, 0xce, 0x2d, 0xe1,
+        0x72, 0x8e, 0x3b, 0xf4, 0x80, 0x35, 0x0f, 0x25,
+        0xe0, 0x7e, 0x21, 0xc9, 0x47, 0xd1, 0x9e, 0x33,
+        0x76, 0xf0, 0x9b, 0x3c, 0x1e, 0x16, 0x17, 0x42
+    };
+
+    uint8_t shared[32];
+    x25519(shared, alice_private, bob_public);
+
+    print_hex("Got shared", shared, 32);
+    print_hex("Exp shared", expected_shared, 32);
+
+    if (memcmp(shared, expected_shared, 32) != 0) {
+        printf("X25519: FAIL\n");
+        return 1;
+    }
+    printf("X25519: PASS\n");
+
+    return 0;
+}
+
+/* TLS 1.3 Early Secret test from RFC 8448 */
+int test_tls13_early_secret(void) {
+    printf("\n=== TLS 1.3 Early Secret Test ===\n");
+
+    uint8_t zeros[32] = {0};
+    uint8_t early_secret[32];
+
+    /* early_secret = HKDF-Extract(zeros, zeros) */
+    hkdf_extract(NULL, 0, zeros, 32, early_secret);
+
+    /* Expected value from RFC 8448 */
+    uint8_t expected[32] = {
+        0x33, 0xad, 0x0a, 0x1c, 0x60, 0x7e, 0xc0, 0x3b,
+        0x09, 0xe6, 0xcd, 0x98, 0x93, 0x68, 0x0c, 0xe2,
+        0x10, 0xad, 0xf3, 0x00, 0xaa, 0x1f, 0x26, 0x60,
+        0xe1, 0xb2, 0x2e, 0x10, 0xf1, 0x70, 0xf9, 0x2a
+    };
+
+    print_hex("Got early_secret", early_secret, 32);
+    print_hex("Exp early_secret", expected, 32);
+
+    if (memcmp(early_secret, expected, 32) != 0) {
+        printf("Early secret: FAIL\n");
+        return 1;
+    }
+    printf("Early secret: PASS\n");
+
+    return 0;
+}
+
+/* TLS 1.3 Derived Secret test */
+int test_tls13_derived(void) {
+    printf("\n=== TLS 1.3 Derived Secret Test ===\n");
+
+    uint8_t early_secret[32] = {
+        0x33, 0xad, 0x0a, 0x1c, 0x60, 0x7e, 0xc0, 0x3b,
+        0x09, 0xe6, 0xcd, 0x98, 0x93, 0x68, 0x0c, 0xe2,
+        0x10, 0xad, 0xf3, 0x00, 0xaa, 0x1f, 0x26, 0x60,
+        0xe1, 0xb2, 0x2e, 0x10, 0xf1, 0x70, 0xf9, 0x2a
+    };
+
+    uint8_t empty_hash[32];
+    sha256(NULL, 0, empty_hash);
+
+    uint8_t derived[32];
+    hkdf_expand_label(early_secret, "derived", empty_hash, 32, derived, 32);
+
+    /* Expected value from RFC 8448 */
+    uint8_t expected[32] = {
+        0x6f, 0x26, 0x15, 0xa1, 0x08, 0xc7, 0x02, 0xc5,
+        0x67, 0x8f, 0x54, 0xfc, 0x9d, 0xba, 0xb6, 0x97,
+        0x16, 0xc0, 0x76, 0x18, 0x9c, 0x48, 0x25, 0x0c,
+        0xeb, 0xea, 0xc3, 0x57, 0x6c, 0x36, 0x11, 0xba
+    };
+
+    print_hex("Got derived", derived, 32);
+    print_hex("Exp derived", expected, 32);
+
+    if (memcmp(derived, expected, 32) != 0) {
+        printf("Derived: FAIL\n");
+        return 1;
+    }
+    printf("Derived: PASS\n");
+
+    return 0;
+}
+
+int main(void) {
+    int fail = 0;
+    fail += test_hkdf_rfc5869();
+    fail += test_x25519();
+    fail += test_tls13_early_secret();
+    fail += test_tls13_derived();
+
+    printf("\n=== Summary ===\n");
+    if (fail == 0) {
+        printf("All tests passed!\n");
+        return 0;
+    } else {
+        printf("%d test(s) failed\n", fail);
+        return 1;
+    }
+}
